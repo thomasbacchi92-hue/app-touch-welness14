@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <title>Touch Welness - Super Patcher Automatico</title>
+    <style>
+        body { font-family: -apple-system, sans-serif; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; align-items: center; padding: 40px; margin: 0; }
+        .box { background: #1e293b; padding: 30px; border-radius: 12px; border: 2px solid #38bdf8; width: 100%; max-width: 800px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        h1 { margin-top: 0; color: #fbbf24; text-align: center; }
+        textarea { width: 100%; height: 200px; background: #0f172a; color: #38bdf8; border: 1px solid #334155; padding: 15px; font-family: monospace; border-radius: 8px; margin-bottom: 20px; outline: none; resize: vertical; box-sizing: border-box; }
+        .btn { background: #10b981; color: #000; font-weight: 900; border: none; padding: 15px; border-radius: 8px; width: 100%; cursor: pointer; font-size: 16px; transition: 0.2s; box-shadow: 0 4px 10px rgba(0,0,0,0.3); display:flex; align-items:center; justify-content:center; gap:10px; }
+        .btn:hover { background: #059669; }
+        .log { background: #000; color: #fff; padding: 15px; font-family: monospace; font-size: 12px; border-radius: 8px; height: 300px; overflow-y: auto; margin-top: 20px; text-align: left; }
+        .log div { margin-bottom: 5px; padding-bottom: 5px; border-bottom: 1px solid #333; }
+        .success { color: #10b981; } .error { color: #ef4444; } .warn { color: #fbbf24; } .info { color: #38bdf8; }
+    </style>
+</head>
+<body>
+
+<div class="box">
+    <h1>🚀 Super Patcher a Sovrascrittura Diretta</h1>
+    <p style="text-align:center; color:#94a3b8; font-size:14px;">Questo strumento inietta il codice chirurgicamente. Legge e sovrascrive direttamente i file sul tuo computer per garantire che i tuoi codici originali rimangano intatti.</p>
+    
+    <label style="font-size:12px; font-weight:bold; color:#38bdf8;">1. INCOLLA IL PACCHETTO PATCH QUI SOTTO:</label>
+    <textarea id="patchInput" placeholder="Incolla qui il codice window.PATCH_DATA = { ... }"></textarea>
+    
+    <button class="btn" onclick="runDirectPatch()">📁 SELEZIONA LA CARTELLA DEL PROGETTO E APPLICA</button>
+    <p style="font-size:11px; text-align:center; color:#94a3b8; margin-top:10px;">(Richiede Chrome o Edge per poter accedere alla tua cartella in sicurezza)</p>
+
+    <div class="log" id="logArea"><span class="info">> In attesa di istruzioni...</span></div>
+</div>
+
+<script>
+    const logArea = document.getElementById("logArea");
+    function addLog(msg, type="info") { logArea.innerHTML += `<div class="${type}">> ${msg}</div>`; logArea.scrollTop = logArea.scrollHeight; }
+
+    // Navigazione avanzata nelle sottocartelle (es. /admin/admin.html)
+    async function getFileHandle(dirHandle, path, create = false) {
+        const parts = path.split('/');
+        let currentHandle = dirHandle;
+        for (let i = 0; i < parts.length - 1; i++) {
+            currentHandle = await currentHandle.getDirectoryHandle(parts[i], { create: create });
+        }
+        return await currentHandle.getFileHandle(parts[parts.length - 1], { create: create });
+    }
+
+    async function runDirectPatch() {
+        const patchCode = document.getElementById('patchInput').value;
+        if(!patchCode.trim()) return addLog("Errore: Il campo della Patch è vuoto.", "error");
+
+        logArea.innerHTML = "";
+        
+        try {
+            // FIX: Usa var o rimuove const per permettere la lettura a eval()
+            let safeCode = patchCode.replace(/(const|let|var)\s+PATCH_DATA\s*=/g, "window.PATCH_DATA =");
+            eval(safeCode);
+            if(typeof window.PATCH_DATA === 'undefined') throw new Error("L'oggetto PATCH_DATA non è stato trovato.");
+            addLog(`Caricata Patch: <b>${window.PATCH_DATA.name}</b>`, "success");
+        } catch(e) {
+            return addLog("Errore nella lettura del codice Patch: " + e.message, "error");
+        }
+
+        let PATCH_DATA = window.PATCH_DATA;
+        let dirHandle;
+
+        try {
+            dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+            addLog(`Permesso accordato. Root del progetto agganciata.`, "info");
+        } catch(e) {
+            return addLog("Operazione annullata o permesso negato dal browser.", "error");
+        }
+
+        // 1. CREAZIONE NUOVI FILE (es. DeviceSync.js)
+        if(PATCH_DATA.new_files) {
+            for(let f of PATCH_DATA.new_files) {
+                try {
+                    addLog(`Creazione nuovo file: ${f.name}...`, "info");
+                    const fileHandle = await getFileHandle(dirHandle, f.name, true);
+                    const writable = await fileHandle.createWritable();
+                    await writable.write(f.content);
+                    await writable.close();
+                    addLog(`  ✅ File ${f.name} salvato su disco.`, "success");
+                } catch(e) { addLog(`  ❌ Errore scrittura ${f.name}: ${e.message}`, "error"); }
+            }
+        }
+
+        // 2. INIEZIONE CHIRURGICA NEI FILE ESISTENTI
+        if(PATCH_DATA.modifications) {
+            for (let filePath in PATCH_DATA.modifications) {
+                try {
+                    addLog(`Scansione di <b>${filePath}</b>...`, "info");
+                    const fileHandle = await getFileHandle(dirHandle, filePath, false);
+                    const file = await fileHandle.getFile();
+                    let text = await file.text();
+                    let originalText = text;
+                    let ops = PATCH_DATA.modifications[filePath];
+                    
+                    ops.forEach((op, index) => {
+                        if (op.append_end) {
+                            text += "\\n" + op.append_end;
+                            addLog(`  - Codice aggiunto alla fine del file.`, "success");
+                        } else if (op.find && op.replace !== undefined) {
+                            // Uniforma l'andata a capo per Windows/Mac
+                            let normalizedText = text.replace(/\\r\\n/g, '\\n');
+                            let normalizedFind = op.find.replace(/\\r\\n/g, '\\n');
+                            
+                            if (normalizedText.includes(normalizedFind)) {
+                                text = normalizedText.split(normalizedFind).join(op.replace.replace(/\\r\\n/g, '\\n'));
+                                addLog(`  - Iniezione n.${index + 1} riuscita!`, "success");
+                            } else {
+                                addLog(`  - ATTENZIONE: Stringa n.${index + 1} non trovata (File già aggiornato o modificato manualmente).`, "warn");
+                            }
+                        }
+                    });
+
+                    // Salva sul PC solo se c'è stata una reale modifica
+                    if (text !== originalText) {
+                        const writable = await fileHandle.createWritable();
+                        await writable.write(text);
+                        await writable.close();
+                        addLog(`>> ✅ Sovrascrittura di <b>${filePath}</b> completata.`, "success");
+                    } else {
+                        addLog(`>> Nessuna modifica necessaria per ${filePath}.`, "warn");
+                    }
+                } catch (e) {
+                    addLog(`  ❌ Impossibile accedere a ${filePath}. Assicurati che si trovi nella cartella selezionata.`, "error");
+                }
+            }
+        }
+        addLog("🏁 <b>TUTTE LE OPERAZIONI COMPLETATE.</b> I file del tuo progetto sono stati aggiornati. Fai il deploy!", "success");
+    }
+</script>
+</body>
+</html>
